@@ -8,7 +8,8 @@ const defaultOptions = {
   formats: ['avif', 'webp'],
   quality: 85,
   outputDir: '/assets/images',
-  defaultSizes: '(min-width: %widthpx) %widthpx, 100vw',
+  widths: [800],  // Массив ширин (px) для responsive
+  defaultSizes: '100vw',  // По умолчанию full-width; или шаблон с media-queries
   isRetinaSupport: true,
   lazyLoading: true,
   isDebugMode: false,
@@ -125,74 +126,37 @@ export function imgToPicture(userOptions = {}) {
     }
   }
 
+  // Новая функция: Генерирует adaptive sizes на основе widths
+  const generateAdaptiveSizes = (widths) => {
+    if (typeof options.defaultSizes === 'string' && !options.defaultSizes.includes('%width')) {
+      return options.defaultSizes;  // Если строка без %width — используем as-is (напр. '100vw')
+    }
+    // Автогенерация media-queries на основе widths (best practice)
+    const breakpoints = widths.slice(0, -1);  // Все кроме последнего (max-width)
+    const maxWidth = widths[widths.length - 1];
+    let sizes = '';
+    breakpoints.forEach((bp, index) => {
+      const nextBp = widths[index + 1] || maxWidth;
+      sizes += `(max-width: ${nextBp}px) ${bp}px, `;
+    });
+    sizes += `${maxWidth}px`;
+    return sizes;
+  };
+
   const generateImageVariants = async (imagePath, baseName, ext, metadata) => {
     const variants = []
     const formatTasks = []
-    const baseWidth = options.isRetinaSupport
-      ? Math.round(metadata.width / 2)
-      : metadata.width
 
-    for (const format of [...options.formats, ext]) {
-      formatTasks.push(
-        (async () => {
-          const targetHeight = calculateHeight(baseWidth, metadata.aspectRatio)
-          const outputFilename = `${baseName}.${format}`
-          const cacheKey = `${imagePath}-${baseWidth}-${format}`
+    // Цикл по кастомным ширинам (из options.widths)
+    for (const targetWidth of options.widths) {
+      const targetHeight = calculateHeight(targetWidth, metadata.aspectRatio)
 
-          if (imageCache.has(cacheKey)) {
-            return imageCache.get(cacheKey)
-          }
-
-          let buffer
-          try {
-            buffer = await sharp(imagePath)
-              .resize({
-                width: baseWidth,
-                height: targetHeight,
-                withoutEnlargement: true,
-                fit: 'inside',
-              })
-              .toFormat(format, {
-                quality: options.quality,
-              })
-              .toBuffer()
-          } catch (error) {
-            console.warn(`Failed to process ${outputFilename}:`, error.message)
-            return null
-          }
-
-          const resizedMetadata = await sharp(buffer).metadata()
-
-          const variant = {
-            buffer,
-            finalPath: `${options.outputDir}/${outputFilename}`,
-            targetWidth: baseWidth,
-            width: resizedMetadata.width,
-            height: resizedMetadata.height,
-            format,
-            density: '1x',
-            aspectRatio: resizedMetadata.height / resizedMetadata.width,
-            baseName: baseName,
-          }
-
-          imageCache.set(cacheKey, variant)
-          memoryBuffers.set(variant.finalPath, buffer)
-
-          if (options.isDebugMode) {
-            console.log(
-              `Generated ${outputFilename} (${variant.width}x${variant.height})`,
-            )
-          }
-
-          return variant
-        })(),
-      )
-
-      if (options.isRetinaSupport) {
+      // Для каждой ширины генерируем варианты по форматам
+      for (const format of [...options.formats, ext]) {
         formatTasks.push(
           (async () => {
-            const outputFilename = `${baseName}@2x.${format}`
-            const cacheKey = `${imagePath}-${metadata.width}-${format}`
+            const outputFilename = `${baseName}-${targetWidth}w.${format}`  // Именование с w-дескриптором
+            const cacheKey = `${imagePath}-${targetWidth}-${format}`
 
             if (imageCache.has(cacheKey)) {
               return imageCache.get(cacheKey)
@@ -200,32 +164,33 @@ export function imgToPicture(userOptions = {}) {
 
             let buffer
             try {
-              if (format === ext) {
-                buffer = await fs.readFile(imagePath)
-              } else {
-                buffer = await sharp(imagePath)
-                  .toFormat(format, {
-                    quality: options.quality,
-                  })
-                  .toBuffer()
-              }
+              buffer = await sharp(imagePath)
+                .resize({
+                  width: targetWidth,
+                  height: targetHeight,
+                  withoutEnlargement: true,
+                  fit: 'inside',
+                })
+                .toFormat(format, {
+                  quality: options.quality,
+                })
+                .toBuffer()
             } catch (error) {
-              console.warn(
-                `Failed to process ${outputFilename}:`,
-                error.message,
-              )
+              console.warn(`Failed to process ${outputFilename}:`, error.message)
               return null
             }
+
+            const resizedMetadata = await sharp(buffer).metadata()
 
             const variant = {
               buffer,
               finalPath: `${options.outputDir}/${outputFilename}`,
-              targetWidth: metadata.width,
-              width: metadata.width,
-              height: metadata.height,
+              targetWidth,  // Ширина для srcset (w-дескриптор)
+              width: resizedMetadata.width,
+              height: resizedMetadata.height,
               format,
-              density: '2x',
-              aspectRatio: metadata.aspectRatio,
+              density: '1x',  // Упрощаем: все как 1x, фокус на ширинах
+              aspectRatio: resizedMetadata.height / resizedMetadata.width,
               baseName: baseName,
             }
 
@@ -234,13 +199,74 @@ export function imgToPicture(userOptions = {}) {
 
             if (options.isDebugMode) {
               console.log(
-                `Using original as 2x: ${outputFilename} (${variant.width}x${variant.height})`,
+                `Generated ${outputFilename} (${variant.width}x${variant.height})`,
               )
             }
 
             return variant
           })(),
         )
+      }
+
+      // Если Retina включено — добавляем 2x для каждой ширины (опционально, для hi-dpi)
+      if (options.isRetinaSupport) {
+        for (const format of [...options.formats, ext]) {
+          formatTasks.push(
+            (async () => {
+              const retinaWidth = targetWidth * 2
+              const retinaHeight = calculateHeight(retinaWidth, metadata.aspectRatio)
+              const outputFilename = `${baseName}-${targetWidth}w@2x.${format}`  // @2x для Retina
+              const cacheKey = `${imagePath}-${retinaWidth}-${format}`
+
+              if (imageCache.has(cacheKey)) {
+                return imageCache.get(cacheKey)
+              }
+
+              let buffer
+              try {
+                buffer = await sharp(imagePath)
+                  .resize({
+                    width: retinaWidth,
+                    height: retinaHeight,
+                    withoutEnlargement: true,
+                    fit: 'inside',
+                  })
+                  .toFormat(format, {
+                    quality: options.quality,
+                  })
+                  .toBuffer()
+              } catch (error) {
+                console.warn(`Failed to process ${outputFilename}:`, error.message)
+                return null
+              }
+
+              const resizedMetadata = await sharp(buffer).metadata()
+
+              const variant = {
+                buffer,
+                finalPath: `${options.outputDir}/${outputFilename}`,
+                targetWidth: retinaWidth,  // 2x ширина
+                width: resizedMetadata.width,
+                height: resizedMetadata.height,
+                format,
+                density: '2x',
+                aspectRatio: resizedMetadata.aspectRatio,
+                baseName: baseName,
+              }
+
+              imageCache.set(cacheKey, variant)
+              memoryBuffers.set(variant.finalPath, buffer)
+
+              if (options.isDebugMode) {
+                console.log(
+                  `Generated Retina ${outputFilename} (${variant.width}x${variant.height})`,
+                )
+              }
+
+              return variant
+            })(),
+          )
+        }
       }
     }
 
@@ -300,9 +326,6 @@ export function imgToPicture(userOptions = {}) {
         }
 
         const metadata = await getImageMetadata(imagePath)
-        const baseWidth = options.isRetinaSupport
-          ? Math.round(metadata.width / 2)
-          : metadata.width
         const imageBaseName = path.basename(src, path.extname(src))
 
         const variants = await generateImageVariants(
@@ -334,9 +357,24 @@ export function imgToPicture(userOptions = {}) {
           formatGroups[variant.format].push(variant)
         })
 
-        Object.values(formatGroups).forEach((group) => {
-          group.sort((a) => (a.density === '1x' ? -1 : 1))
-        })
+        // Для каждого формата: srcset с w-дескрипторами (группируем по ширине)
+        const sourceTags = []
+        for (const format of options.formats) {
+          if (formatGroups[format]) {
+            const widthVariants = formatGroups[format]
+            const srcset = widthVariants
+              .map((v) => `${v.finalPath} ${v.targetWidth}w`)  // w-дескриптор
+              .join(', ')
+            sourceTags.push(
+              `  <source type="image/${format}" srcset="${srcset}" sizes="${generateAdaptiveSizes(options.widths)}">`,  // ← Adaptive sizes!
+            )
+          }
+        }
+
+        const originalFormatVariants = formatGroups[originalExt] || []
+        const originalSrcset = originalFormatVariants
+          .map((variant) => `${variant.finalPath} ${variant.targetWidth}w`)
+          .join(', ')
 
         const altMatch = fullMatch.match(/alt="([^"]*)"/)
         const alt = altMatch ? altMatch[1] : ''
@@ -344,37 +382,22 @@ export function imgToPicture(userOptions = {}) {
           .map(([key, value]) => `${key}="${value}"`)
           .join(' ')
 
-        const originalFormatVariants = formatGroups[originalExt] || []
         const imgSrcVariant =
-          originalFormatVariants.find((v) => v.density === '1x') ||
+          originalFormatVariants.find((v) => v.targetWidth === options.widths[0]) ||
           originalFormatVariants[0]
 
-        const sourceTags = []
-        for (const format of options.formats) {
-          if (formatGroups[format]) {
-            const variants = formatGroups[format]
-            const srcset = variants
-              .map((v) => `${v.finalPath} ${v.density}`)
-              .join(', ')
-            sourceTags.push(
-              `  <source type="image/${format}" srcset="${srcset}" sizes="${options.defaultSizes.replaceAll('%width', baseWidth.toString())}">`,
-            )
-          }
-        }
-
-        const originalSrcset = originalFormatVariants
-          .map((variant) => `${variant.finalPath} ${variant.density}`)
-          .join(', ')
+        const adaptiveSizes = generateAdaptiveSizes(options.widths);  // ← Используем adaptive
+        const baseWidth = options.widths[0];  // Для width/height атрибутов
 
         const pictureHtml = `<picture>
                                     ${sourceTags.join('\n')}
                                       <img src="${imgSrcVariant?.finalPath || src}" 
                                            ${originalSrcset ? `srcset="${originalSrcset}"` : ''}
-                                           sizes="${options.defaultSizes.replaceAll('%width', baseWidth.toString())}" 
+                                           sizes="${adaptiveSizes}" 
                                            decoding="async"
                                            loading="${options.lazyLoading ? 'lazy' : 'eager'}" 
                                            width="${baseWidth}" 
-                                           height="${baseWidth}" 
+                                           height="${calculateHeight(baseWidth, metadata.aspectRatio)}" 
                                            alt="${alt}" 
                                            ${otherAttributes}>
                                     </picture>`
@@ -491,8 +514,8 @@ export function imgToPicture(userOptions = {}) {
     },
 
     async writeBundle() {
-      const projectRoot = path.resolve(config.root, '..')
-      const distDir = path.resolve(projectRoot, 'dist')
+      const distDir = config.build.outDir || 'dist'  // Фикс: используем outDir Vite
+      const fullDistPath = path.resolve(config.root, distDir)  // Резолв от корня проекта
 
       if (processedImages.length > 0) {
         console.log(
@@ -502,7 +525,7 @@ export function imgToPicture(userOptions = {}) {
 
       for (const image of processedImages) {
         try {
-          const destPath = path.join(distDir, image.finalPath)
+          const destPath = path.join(fullDistPath, image.finalPath.replace(/^\//, ''))  // Убираем ведущий / из outputDir
           await fs.mkdir(path.dirname(destPath), { recursive: true })
           await fs.writeFile(destPath, image.buffer)
         } catch (error) {
@@ -535,7 +558,7 @@ export function imgToPicture(userOptions = {}) {
           const imageColor = getColorForImage(stat.baseName)
 
           console.log(
-            `${colors.gray}../dist${colors.reset}` +
+            `${colors.gray}dist${colors.reset}` +  // Без "../"
               `${imageColor}${stat.path}${colors.reset}` +
               `${pathPadding}  ` +
               `${colors.dim}${sizePadding}${colors.bold}${sizeFormatted}${colors.reset}${colors.dim} │ gzip: ${gzipFormatted}${colors.reset}`,
