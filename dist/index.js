@@ -1,7 +1,7 @@
-import { promises as fs } from "fs"
-import path from "path"
-import sharp from "sharp"
-import { gzipSync } from "zlib"
+import { promises as fs } from 'fs'
+import path from 'path'
+import sharp from 'sharp'
+import { gzipSync } from 'zlib'
 
 const defaultOptions = {
   include: /\.html$/,
@@ -367,17 +367,17 @@ export function imgToPicture(userOptions = {}) {
           .join(', ')
 
         const pictureHtml = `<picture>
-                                    ${sourceTags.join('\n')}
-                                      <img src="${imgSrcVariant?.finalPath || src}" 
-                                           ${originalSrcset ? `srcset="${originalSrcset}"` : ''}
-                                           sizes="${options.defaultSizes.replaceAll('%width', baseWidth.toString())}" 
-                                           decoding="async"
-                                           loading="${options.lazyLoading ? 'lazy' : 'eager'}" 
-                                           width="${baseWidth}" 
-                                           height="${baseWidth}" 
-                                           alt="${alt}" 
-                                           ${otherAttributes}>
-                                    </picture>`
+                                ${sourceTags.join('\n')}
+                                <img src="${imgSrcVariant?.finalPath || src}"
+                                     ${originalSrcset ? `srcset="${originalSrcset}"` : ''}
+                                     sizes="${options.defaultSizes.replaceAll('%width', baseWidth.toString())}"
+                                     decoding="async"
+                                     loading="${options.lazyLoading ? 'lazy' : 'eager'}"
+                                     width="${baseWidth}"
+                                     height="${baseWidth}"
+                                     alt="${alt}"
+                                     ${otherAttributes}>
+                             </picture>`
 
         modifiedContent = modifiedContent.replace(fullMatch, pictureHtml)
         hasChanges = true
@@ -491,8 +491,7 @@ export function imgToPicture(userOptions = {}) {
     },
 
     async writeBundle() {
-      const projectRoot = path.resolve(config.root, '..')
-      const distDir = path.resolve(projectRoot, 'dist')
+      const distPath = path.resolve(config.root, config.build.outDir || 'dist')
 
       if (processedImages.length > 0) {
         console.log(
@@ -502,7 +501,7 @@ export function imgToPicture(userOptions = {}) {
 
       for (const image of processedImages) {
         try {
-          const destPath = path.join(distDir, image.finalPath)
+          const destPath = path.join(distPath, image.finalPath)
           await fs.mkdir(path.dirname(destPath), { recursive: true })
           await fs.writeFile(destPath, image.buffer)
         } catch (error) {
@@ -535,7 +534,9 @@ export function imgToPicture(userOptions = {}) {
           const imageColor = getColorForImage(stat.baseName)
 
           console.log(
-            `${colors.gray}../dist${colors.reset}` +
+            `${colors.gray}${config.build.outDir.slice(
+              config.build.outDir.lastIndexOf('\\') + 1,
+            )}${colors.reset}` +
               `${imageColor}${stat.path}${colors.reset}` +
               `${pathPadding}  ` +
               `${colors.dim}${sizePadding}${colors.bold}${sizeFormatted}${colors.reset}${colors.dim} │ gzip: ${gzipFormatted}${colors.reset}`,
