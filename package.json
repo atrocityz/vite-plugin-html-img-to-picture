@@ -1,6 +1,6 @@
 {
   "name": "@atrocityz/vite-plugin-html-img-to-picture",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "A Vite plugin that transform img tag to picture and converts images for build version",
   "homepage": "https://github.com/atrocityz/vite-plugin-html-img-to-picture#readme",
   "bugs": {
@@ -22,8 +22,14 @@
     "sharp"
   ],
   "files": [
-    "dist/"
+    "dist",
+    "LICENSE",
+    "README.md",
+    "README_ru.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT",
   "author": "atrocityz",
   "type": "module",
@@ -37,11 +43,20 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "publish:next": "npm version prerelease --preid=next && npm publish --tag next",
-    "publish:latest": "npm version patch && npm publish"
+    "test": "vitest",
+    "test:ui": "vitest --ui",
+    "test:run": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "release": "semantic-release",
+    "build": "mkdir -p ./dist && cp ./src/* ./dist/"
   },
   "devDependencies": {
-    "vite": "^7.1.4"
+    "@vitest/coverage-v8": "^4.0.16",
+    "@vitest/ui": "^4.0.16",
+    "happy-dom": "^20.0.11",
+    "semantic-release": "^25.0.2",
+    "vite": "7.1.11",
+    "vitest": "^4.0.16"
   },
   "dependencies": {
     "sharp": "^0.34.3"
