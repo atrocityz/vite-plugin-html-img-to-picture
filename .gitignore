@@ -8,3 +8,7 @@ build/
 .cache/
 *.tmp
 *.DS_Store
+coverage/
+__tests__/temp-output/
+.vitest/
+dist
